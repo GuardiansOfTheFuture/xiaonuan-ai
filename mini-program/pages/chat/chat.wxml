@@ -37,28 +37,37 @@
     </view>
 
     <view wx:if="{{messages.length === 0}}" class="empty-state">
-      <view class="empty-icon">🌸</view>
+      <image class="intro-avatar" src="/images/{{aiAvatar}}" mode="aspectFill"/>
       <view class="empty-title">嗨，我是{{aiName}}</view>
-      <view class="empty-desc">发送 /记忆 查看偏好，或试试 /记住 回复风格=简洁</view>
+      <view class="empty-desc">今天过得怎么样？</view>
+      <view class="openers">
+        <button bindtap="prepare" data-command="今天有件开心的事想和你分享">分享一件小事</button>
+        <button bindtap="prepare" data-command="我有点烦，先听我讲讲吧">听我说说</button>
+      </view>
     </view>
   </scroll-view>
 
+  <view class="tools">
+    <button bindtap="prepare" data-command="/记忆" disabled="{{sending}}">查看记忆</button>
+    <button bindtap="prepare" data-command="/记住 回复风格=" disabled="{{sending}}">设置回复风格</button>
+    <button bindtap="prepare" data-command="/忘记 回复风格" disabled="{{sending}}">忘记回复风格</button>
+  </view>
   <view class="input-bar">
     <view class="input-wrap">
-      <input class="chat-input" value="{{inputText}}" placeholder="和{{aiName}}说点什么..."
+      <input class="chat-input" maxlength="2000" value="{{inputText}}" placeholder="和{{aiName}}说点什么..."
         bindinput="onInput" bindconfirm="send" confirm-type="send" disabled="{{sending}}"/>
     </view>
     <button class="send-btn" bindtap="send" disabled="{{sending || !inputText}}">
-      <text wx:if="{{!sending}}">发送</text>
+      {{sending ? '回复中' : '发送'}}
     </button>
   </view>
 
   <!-- 历史面板 -->
-  <view wx:if="{{showHistory}}" class="history-overlay" bindtap="newConv">
+  <view wx:if="{{showHistory}}" class="history-overlay" bindtap="closeHistory">
     <view class="history-panel" catchtap="">
       <view class="history-header">
         <text>对话历史</text>
-        <text class="history-close" bindtap="newConv">✕</text>
+        <text class="history-close" bindtap="closeHistory">✕</text>
       </view>
       <view wx:if="{{conversations.length === 0}}" style="text-align:center;color:var(--muted);padding:40rpx;">暂无历史对话</view>
       <view wx:for="{{conversations}}" wx:key="id" class="history-item" bindtap="selectConv" data-id="{{item.id}}" data-name="{{item.character_name}}" data-avatar="{{item.character_avatar}}">

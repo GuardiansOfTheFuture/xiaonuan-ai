@@ -3,13 +3,13 @@
   "window": {
     "backgroundTextStyle": "light",
     "navigationBarBackgroundColor": "#FFFFFF",
-    "navigationBarTitleText": "AI 女友",
+    "navigationBarTitleText": "小暖",
     "navigationBarTextStyle": "black",
-    "backgroundColor": "#FFF5F7"
+    "backgroundColor": "#FAF8F5"
   },
   "tabBar": {
-    "color": "#C0C0C0",
-    "selectedColor": "#FF6B6B",
+    "color": "#776E6B",
+    "selectedColor": "#B54639",
     "backgroundColor": "#FFFFFF",
     "borderStyle": "white",
     "list": [

@@ -30,7 +30,7 @@ class ChatApiTest(unittest.TestCase):
         self.bob = uuid.uuid4().hex
         self.prompts = []
 
-        async def stream(message, history, role, *, saved_preferences):
+        async def stream(message, history, role, *, saved_preferences, learn=False):
             self.prompts.append((message, [m.content for m in history], role, saved_preferences))
             yield Event(type="token", content="已收到")
             yield Event(type="done")
@@ -96,7 +96,7 @@ class ChatApiTest(unittest.TestCase):
             self.assertEqual(ws.receive_json()["type"], "done")
             self.assertEqual(json.loads(self.prompts[0][3]), {"风格": "简练"})
             self.assertEqual(self.prompts[0][1], [])
-            for token, role in [(other, "sweet"), (renewed, "mentor")]:
+            for token, role in [(other, "sweet"), (renewed, "pure")]:
                 ws.send_json({"token": token, "character_id": role,
                               "conversation_id": cid, "message": "/忘记 风格"})
                 self.assertEqual(ws.receive_json()["type"], "error")

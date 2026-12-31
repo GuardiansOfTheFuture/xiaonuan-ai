@@ -36,7 +36,7 @@ class MySQLPreferences(unittest.IsolatedAsyncioTestCase):
         other = await login(self.identity.upper())
         self.assertNotEqual(uid, other)
 
-        async def send(message, user=uid, role="mentor"):
+        async def send(message, user=uid, role="pure"):
             async with self.session() as db:
                 return (await preferences(db, user, role, message))[1]
 

@@ -46,7 +46,7 @@ test('failed login ends cleanly, and the next attempt can fetch a fresh code', a
 test('a cancelled turn never reaches a new role and an expired session is not replayed', () => {
   const sockets = [], sent = [], events = [];
   const app = {globalData: {token: 'a', wsBase: 'wss://example.invalid'}};
-  let role = 'mentor';
+  let role = 'pure';
   globalThis.getApp = () => app;
   globalThis.wx = {
     getStorageSync: () => role,
@@ -81,3 +81,55 @@ test('a cancelled turn never reaches a new role and an expired session is not re
     delete globalThis.wx;
   }
 });
+
+function chatPage(overrides = {}) {
+  let page
+  const code = readFileSync(new URL('../mini-program/pages/chat/chat.js', import.meta.url), 'utf8')
+  runInNewContext(code.replace(/^import .*$/gm, ''), {
+    Page: value => { page = value },
+    wx: {createInnerAudioContext: () => ({stop(){}}), showToast(){}},
+    ...overrides
+  })
+  page.setData = updates => Object.assign(page.data, updates)
+  return page
+}
+
+test('closing history and selecting a preference shortcut preserve a draft', () => {
+  const page = chatPage()
+  page.setData({showHistory:true, convId:'old', messages:[{content:'历史'}], inputText:'草稿'})
+  page.closeHistory()
+  assert.equal(page.data.showHistory, false)
+  assert.equal(page.data.convId, 'old')
+  assert.equal(page.data.messages.length, 1)
+  const e = {currentTarget:{dataset:{command:'/记忆'}}}
+  page.prepare(e)
+  assert.equal(page.data.inputText, '草稿')
+  page.setData({inputText:''})
+  page.prepare(e)
+  assert.equal(page.data.inputText, '/记忆')
+})
+
+test('switching chats while login is pending cannot send the new draft', async () => {
+  let resolve, calls=0
+  const login = new Promise(r=>{resolve=r})
+  const page = chatPage({getApp:()=>({doLogin:()=>login}), chatStream:()=>calls++})
+  page.setData({inputText:'相同草稿'})
+  const pending=page.send()
+  page.newConv()
+  page.setData({inputText:'相同草稿'})
+  resolve(true)
+  await pending
+  assert.equal(calls,0)
+  assert.equal(page.data.inputText,'相同草稿')
+})
+
+test('an interrupted turn restores unsent text without automatic replay', async () => {
+  let cb
+  const page=chatPage({getApp:()=>({doLogin:async()=>true}),chatStream:(text,callback)=>{cb=callback}})
+  page.setData({inputText:'保留这段文字'})
+  await page.send()
+  cb({type:'error',content:'连接中断'})
+  assert.equal(page.data.messages.length,0)
+  assert.equal(page.data.inputText,'保留这段文字')
+  assert.equal(page.data.sending,false)
+})

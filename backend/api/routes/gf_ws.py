@@ -1,5 +1,8 @@
 """Authenticated, per-turn WebSocket chat. A socket may span multiple conversations."""
 import logging
+import json
+from backend.services.auto_memory import apply_turn, read_policy, eligible
+from backend.roles import ACTIVE
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from langchain_core.messages import AIMessage, HumanMessage
@@ -26,7 +29,7 @@ async def _turn(ws, req):
     msg = req.get("message")
     conv_id = req.get("conversation_id") or ""
     if (not isinstance(msg, str) or not msg.strip() or len(msg) > 2000
-            or not isinstance(cid, str) or not 0 < len(cid) <= 32
+            or not isinstance(cid, str) or cid not in ACTIVE
             or not isinstance(conv_id, str) or len(conv_id) > 32):
         await ws.send_json({"type": "error", "content": "消息或角色格式不正确"})
         return
@@ -44,9 +47,16 @@ async def _turn(ws, req):
                 await ws.send_json({"type": "error", "content": "会话不可用，请新建对话"})
                 return
 
+    enabled, revision = False, None
     try:
         async with async_session() as db:
-            handled, context = await preferences(db, uid, cid, msg)
+            policy = await read_policy(db, uid, cid)
+            revision = policy.revision
+            enabled = policy.enabled and req.get("use_memory",True) is True
+            if enabled or parse_command(msg):
+                handled, context = await preferences(db, uid, cid, msg)
+            else:
+                handled, context = False, ""
     except SQLAlchemyError:
         # On gradual rollout, a missing migration must not block ordinary chat.
         logger.warning("偏好存储不可用")
@@ -70,10 +80,14 @@ async def _turn(ws, req):
         )).scalars().all()
         history = [(HumanMessage if row.role == "user" else AIMessage)(content=row.content)
                    for row in reversed(rows)]
-        await save_message(conv_id, "user", msg, db=db)
+        mid = await save_message(conv_id, "user", msg, db=db)
 
-    tokens, voice = [], ""
-    async for event in chat_stream(msg, history, cid, saved_preferences=context):
+    learn = enabled and eligible(msg)
+    proposals, tokens, voice = "", [], ""
+    async for event in chat_stream(msg, history, cid, saved_preferences=context, learn=learn):
+        if event.type == "memory_proposal":
+            proposals = event.content
+            continue
         if event.type == "done":
             break
         if event.type == "token":
@@ -84,6 +98,15 @@ async def _turn(ws, req):
     if tokens:
         async with async_session() as db:
             await save_message(conv_id, "assistant", "".join(tokens), voice_url=voice, db=db)
+        if proposals and learn:
+            try:
+                async with async_session() as db:
+                    keys = await apply_turn(db,uid,cid,mid,revision,json.loads(proposals))
+            except Exception as exc:
+                logger.warning("跳过自动记忆更新 (%s)",type(exc).__name__)
+            else:
+                if keys:
+                    await ws.send_json({"type":"memory_saved","keys":keys})
     await ws.send_json({"type": "done"})
 
 

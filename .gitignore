@@ -29,3 +29,8 @@ chroma_db/
 # OS
 .DS_Store
 Thumbs.db
+
+*.jks
+*.keystore
+*.apk
+*.idsig

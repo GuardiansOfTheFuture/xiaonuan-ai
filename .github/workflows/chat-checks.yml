@@ -53,3 +53,8 @@ jobs:
           python -m pip install 'fastapi>=0.136,<1' 'httpx>=0.28,<1' 'pydantic-settings>=2.14,<3' 'langchain-core>=1.4,<2' 'redis>=5,<7'
           mysql -h 127.0.0.1 -P "$MYSQL_TCP_PORT" -u root < sql/init.sql
           python -m unittest tests.mysql_preferences tests.chat_mysql_api tests.chat_runtime -v
+      - name: Android 账号与角色边界
+        run: |
+          node --check android/assets/app.js
+          python -m pip install -r requirements.txt aiosqlite
+          python -m unittest tests.mobile_runtime -v

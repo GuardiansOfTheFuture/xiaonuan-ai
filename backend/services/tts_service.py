@@ -60,7 +60,7 @@ async def _qwen_tts(text: str, model: str, voice: str) -> bytes:
 
 
 def _cosy_tts(text: str, model: str, voice: str) -> bytes:
-    """cosyvoice → v2 SDK（复刻音色用）"""
+    """cosyvoice → v2 SDK"""
     try:
         from dashscope.audio.tts_v2 import SpeechSynthesizer, AudioFormat
         dashscope.base_websocket_api_url = "wss://dashscope.aliyuncs.com/api-ws/v1/inference"

@@ -200,3 +200,19 @@
 .history-name { font-size:28rpx; font-weight:500; }
 .history-meta { font-size:22rpx; color:var(--muted); margin-top:4rpx; }
 
+
+.msg-list{box-sizing:border-box;height:0;min-height:0}
+.empty-state{padding-top:14vh}
+.intro-avatar{width:168rpx;height:168rpx;border-radius:50%;border:8rpx solid white;box-shadow:0 14rpx 50rpx #68371316;margin-bottom:24rpx}
+.bubble-ai{background:white;border-color:#ebe3dc}
+.bubble-user,.send-btn{background:#b54639}
+.tools{display:flex;gap:12rpx;padding:14rpx 20rpx;justify-content:center}
+.tools button{margin:0;padding:0 18rpx;line-height:58rpx;font-size:23rpx;background:#f7eae3;color:#954537;border-radius:30rpx}
+.tools button::after{border:0}
+.input-bar{border-color:#ede5df}
+.input-wrap{min-width:0}
+
+.empty-state{background:radial-gradient(ellipse at center,#ffe9d977,transparent 69%)}
+.openers{display:flex;gap:18rpx;margin:40rpx 0;justify-content:center}
+.openers button{width:auto;white-space:nowrap;background:#fff;color:#8a493d;border:2rpx solid #e7cdc2;border-radius:55rpx;padding:0 24rpx;font-size:26rpx;line-height:72rpx}
+.openers button::after{border:0}

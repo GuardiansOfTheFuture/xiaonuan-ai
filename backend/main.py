@@ -44,7 +44,7 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=["https://appassets.androidplatform.net"], allow_credentials=False, allow_methods=["*"], allow_headers=["*"])
 app.mount("/audio", StaticFiles(directory="data/audio"), name="audio")
 app.mount("/documents", StaticFiles(directory="data/documents"), name="documents")
 app.mount("/admin", StaticFiles(directory="admin", html=True), name="admin")

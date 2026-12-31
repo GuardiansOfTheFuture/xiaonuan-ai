@@ -27,7 +27,7 @@ class ChatBoundaryTests(unittest.IsolatedAsyncioTestCase):
         self.saved = AsyncMock()
         self.calls = []
         self.owner = "alice"
-        self.role = "mentor"
+        self.role = "pure"
         self.conv = object()
 
         @asynccontextmanager
@@ -40,7 +40,7 @@ class ChatBoundaryTests(unittest.IsolatedAsyncioTestCase):
             yield NS(get=AsyncMock(return_value=NS(user_id=self.owner, character_id=self.role)),
                      execute=execute, commit=self.store.commit, rollback=self.store.rollback)
 
-        async def generate(msg, history, cid, *, saved_preferences):
+        async def generate(msg, history, cid, *, saved_preferences, learn=False):
             self.calls.append((msg, history, cid, saved_preferences))
             yield NS(type="token", content="ok", model_dump_json=lambda: "{}")
             yield NS(type="done")
@@ -68,9 +68,16 @@ class ChatBoundaryTests(unittest.IsolatedAsyncioTestCase):
         spec.loader.exec_module(self.route)
 
     async def send(self, msg, **overrides):
-        req = dict(token="valid", message=msg, character_id="mentor", conversation_id="c1",
+        req = dict(token="valid", message=msg, character_id="pure", conversation_id="c1",
                    chat_history=[{"role": "user", "content": "客户端伪造历史"}])
         await self.route._turn(self.ws, {**req, **overrides})
+
+    async def test_retired_role_rejected_before_commands(self):
+        from backend.roles import RETIRED_ID
+        await self.send("/记住 回复风格=简短", character_id=RETIRED_ID.upper(), conversation_id="")
+        self.assertEqual(self.ws.send_json.await_args.args[0]["type"], "error")
+        self.saved.assert_not_awaited()
+        self.assertFalse(self.calls)
 
     async def test_commands_never_enter_model_or_conversation_history(self):
         await self.send("/记住 回复风格=简短")

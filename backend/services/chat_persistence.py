@@ -4,6 +4,8 @@ Author: ch
 """
 
 import uuid
+from backend.roles import RETIRED_ID
+from backend.services.chat_time import chat_time, database_zone
 import logging
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -61,23 +63,45 @@ async def save_message(
         conv.message_count = (conv.message_count or 0) + 1
 
     await db.commit()
+    return msg.id
 
 
-async def list_conversations(user_id: str, db: AsyncSession) -> list[dict]:
+async def list_conversations(user_id: str, db: AsyncSession, role: str | None = None) -> list[dict]:
     result = await db.execute(
         select(ConversationModel)
-        .where(ConversationModel.user_id == user_id)
+        .where(ConversationModel.user_id == user_id, ConversationModel.character_id != RETIRED_ID)
+        .where(ConversationModel.character_id == role if role else True)
         .order_by(ConversationModel.updated_at.desc())
     )
     convs = result.scalars().all()
+    # Read one short preview per conversation in a single query. Old sessions
+    # usually have the same default title. Don't rewrite titles or admin records.
+    previews = {}
+    if role and convs:
+        from sqlalchemy import func
+        first_line = (select(func.substr(MessageModel.content, 1, 48))
+                      .where(MessageModel.conversation_id == ConversationModel.id,
+                             MessageModel.role == "user")
+                      .order_by(MessageModel.id).limit(1).scalar_subquery())
+        previews = dict((await db.execute(
+            select(ConversationModel.id, first_line)
+            .where(ConversationModel.user_id == user_id, ConversationModel.character_id == role)
+        )).all())
+    zone = await database_zone(db) if role and convs else None
+    characters = {}
     items = []
     for c in convs:
-        char = await get_character_async(c.character_id)
+        if c.character_id not in characters:
+            characters[c.character_id] = await get_character_async(c.character_id)
+        char = characters[c.character_id]
+        preview = (previews.get(c.id) or "").strip().replace("\n", " ")
+        title = preview if preview and c.title in (None, "", "新对话") else c.title
         items.append({
             "id": c.id, "character_id": c.character_id,
             "character_name": char["name"],
             "character_avatar": char["avatar"],
-            "title": c.title, "message_count": c.message_count,
+            "title": title, "message_count": c.message_count,
+            **({"time": chat_time(c.created_at, zone)} if zone else {}),
             "created_at": c.created_at.isoformat() if c.created_at else "",
         })
     return items
@@ -90,8 +114,10 @@ async def get_messages(conv_id: str, db: AsyncSession) -> list[dict]:
         .order_by(MessageModel.created_at.asc(), MessageModel.id.asc())
     )
     msgs = result.scalars().all()
+    zone = await database_zone(db)
     return [
         {"role": m.role, "content": m.content,
-         "emotion": m.emotion, "voice_url": m.voice_url}
+         "emotion": m.emotion, "voice_url": m.voice_url,
+         "time": chat_time(m.created_at, zone)}
         for m in msgs
     ]

@@ -1,0 +1,6 @@
+CREATE TABLE IF NOT EXISTS mobile_accounts (
+    username VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    user_id VARCHAR(32) UNIQUE NOT NULL,
+    password_hash VARCHAR(255) NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
