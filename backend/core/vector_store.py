@@ -40,25 +40,18 @@ def get_all_chunks() -> list:
     ]
 
 
+def get_document_summary():
+    from backend.utils.admin_documents import catalog
+    return catalog(get_vector_store()._collection)
+
+
 def get_document_list() -> list[dict]:
-    """从 ChromaDB metadata 聚合出文档列表（持久化，重启不丢）"""
-    chunks = get_all_chunks()
-    docs: dict[str, dict] = {}
-    for c in chunks:
-        meta = c.get("metadata", {})
-        did = meta.get("document_id", "")
-        if not did or did in docs:
-            if did in docs:
-                docs[did]["chunk_count"] += 1
-            continue
-        docs[did] = {
-            "document_id": did,
-            "file_name": meta.get("file_name", "未知"),
-            "file_type": meta.get("file_type", "未知"),
-            "chunk_count": 1,
-            "status": "ready",
-        }
-    return list(docs.values())
+    return get_document_summary()[0]
+
+
+def get_document_chunks(document_id: str):
+    from backend.utils.admin_documents import document_chunks
+    return document_chunks(get_vector_store()._collection, document_id)
 
 
 def delete_by_doc_id(document_id: str):

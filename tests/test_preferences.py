@@ -13,6 +13,7 @@ class Store:
     def __init__(self):
         self.db = sqlite3.connect(":memory:")
         self.db.executescript("""
+            CREATE TABLE role_memory_state(user_id TEXT,character_id TEXT,enabled INTEGER,revision INTEGER,sources TEXT,PRIMARY KEY(user_id,character_id));
             CREATE TABLE users(id TEXT PRIMARY KEY);
             INSERT INTO users VALUES ('alice'), ('bob');
             CREATE TABLE chat_preference(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT,
@@ -39,7 +40,7 @@ class PreferenceTests(unittest.IsolatedAsyncioTestCase):
         ctx.start()
         self.addCleanup(ctx.stop)
 
-    async def tell(self, raw, uid="alice", cid="mentor"):
+    async def tell(self, raw, uid="alice", cid="pure"):
         return await preferences(self.store, uid, cid, raw)
 
     async def test_cross_session_correction_and_forgetting(self):
@@ -52,7 +53,7 @@ class PreferenceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_scope(self):
         await self.tell("/记住 城市=成都")
-        for uid, cid in [("bob", "mentor"), ("alice", "sweet")]:
+        for uid, cid in [("bob", "pure"), ("alice", "sweet")]:
             self.assertEqual(await self.tell("城市", uid, cid), (False, ""))
             await self.tell("/忘记 城市", uid, cid)
         self.assertIn("成都", (await self.tell("/记忆"))[1])
@@ -77,6 +78,6 @@ class PreferenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(len(json.loads(context)), 4)
 
     def test_relevance_over_recency(self):
-        rows = [(str(i), "材料") for i in range(8)] + [("方向", "知识图谱")]
-        picked = json.loads(select_preferences(rows, "知识图谱如何入门"))
+        rows = [(str(i), "材料") for i in range(8)] + [("方向", "陶艺")]
+        picked = json.loads(select_preferences(rows, "陶艺如何入门"))
         self.assertEqual(list(picked), ["方向", "0", "1", "2"])

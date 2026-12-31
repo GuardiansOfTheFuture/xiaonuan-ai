@@ -2,7 +2,8 @@
 import logging
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+from backend.roles import ACTIVE, retired
 from langchain_core.messages import HumanMessage, AIMessage
 from backend.db.database import async_session
 from backend.agents.orchestrator import chat, chat_stream, ChatResult
@@ -20,6 +21,21 @@ class GfChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=2000)
     character_id: str = Field(default="sweet")
     chat_history: list[dict] = Field(default_factory=list)
+
+
+    @field_validator("character_id")
+    @classmethod
+    def available(cls, role):
+        if role not in ACTIVE:
+            raise ValueError("角色不可用")
+        return role
+
+    @field_validator("chat_history")
+    @classmethod
+    def reject_external_history(cls, value):
+        if value:
+            raise ValueError("请使用已登录的会话接口")
+        return value
 
 
 def _to_lc(history: list[dict]) -> list:
@@ -48,13 +64,21 @@ async def get_characters():
 
 
 @router.post("/chat", response_model=ChatResult)
-async def send_message(req: GfChatRequest, request: Request):
+async def send_message(req: GfChatRequest, request: Request, authorization: str = Header(default="")):
+    identity = await _get_openid("", authorization)
+    async with async_session() as db:
+        if not (await ensure_user(identity, db)).is_active:
+            raise HTTPException(403, "账号不可用")
     await check_limit("ip:" + (request.client.host if request.client else "unknown"))
     return await chat(req.message, _to_lc(req.chat_history), req.character_id)
 
 
 @router.post("/stream")
-async def send_message_stream(req: GfChatRequest, request: Request):
+async def send_message_stream(req: GfChatRequest, request: Request, authorization: str = Header(default="")):
+    identity = await _get_openid("", authorization)
+    async with async_session() as db:
+        if not (await ensure_user(identity, db)).is_active:
+            raise HTTPException(403, "账号不可用")
     await check_limit("ip:" + (request.client.host if request.client else "unknown"))
     async def generate():
         async for event in chat_stream(req.message, _to_lc(req.chat_history), req.character_id):
@@ -90,7 +114,7 @@ async def get_conv_messages(conv_id: str, token: str = "", authorization: str = 
         if not user.is_active:
             raise HTTPException(status_code=403, detail="账号不可用")
         conv = await db.get(ConversationModel, conv_id)
-        if not conv or conv.user_id != user.id:
+        if not conv or conv.user_id != user.id or retired(conv.character_id):
             raise HTTPException(status_code=404, detail="会话不存在")
         msgs = await get_messages(conv_id, db)
     return {"messages": msgs, "conversation_id": conv_id}

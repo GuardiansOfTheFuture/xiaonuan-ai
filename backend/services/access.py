@@ -66,3 +66,25 @@ class AccessStore:
             return True
         count = await self.redis.eval(_WINDOW, 1, _key("quota", principal))
         return count <= self.limit
+
+    async def revoke(self, token):
+        key = _key("session", token)
+        if self.redis is not None:
+            await self.redis.delete(key)
+        else:
+            self.sessions.pop(key, None)
+
+    async def auth_allowed(self, principal):
+        key = _key("auth", principal)
+        if self.redis is not None:
+            return await self.redis.eval(_WINDOW, 1, key) <= 10
+        now = time.monotonic()
+        if not hasattr(self, "attempts"):
+            self.attempts = OrderedDict()
+        while self.attempts and next(iter(self.attempts.values()))[0] <= now:
+            self.attempts.popitem(last=False)
+        if key not in self.attempts and len(self.attempts) >= 10000:
+            return False
+        expiry, count = self.attempts.get(key, (now + 60, 0))
+        self.attempts[key] = expiry, count + 1
+        return count < 10

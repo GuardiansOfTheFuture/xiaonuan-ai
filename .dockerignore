@@ -6,7 +6,11 @@ __pycache__
 data/audio/*
 data/uploads/*
 data/chroma_db/*
-mini-program
 file
 sql
 tests
+
+android
+*.jks
+*.keystore
+data/mysql

@@ -13,6 +13,7 @@ Author: ch
 """
 
 import logging
+from urllib.parse import quote
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field
 
@@ -66,14 +67,6 @@ class Settings(BaseSettings):
         alias="UPLOAD_DIR",
         description="原始文件保存目录",
     )
-    # ──────────── 微信小程序 ────────────
-    wx_appid: str = Field(
-        default="", alias="WX_APPID", description="小程序 AppID"
-    )
-    wx_secret: str = Field(
-        default="", alias="WX_SECRET", description="小程序 AppSecret"
-    )
-
     max_upload_size_mb: int = Field(
         default=20,
         alias="MAX_UPLOAD_SIZE_MB",
@@ -94,7 +87,7 @@ class Settings(BaseSettings):
     # ──────────── 服务 ────────────
     host: str = Field(default="0.0.0.0", alias="HOST")
     port: int = Field(default=8000, alias="PORT")
-    debug: bool = Field(default=True, alias="DEBUG")
+    debug: bool = Field(default=False, alias="DEBUG")
 
     # ──────────── 管理后台 ────────────
     # 生产环境（DEBUG=false）必须设置 ADMIN_PASSWORD，否则拒绝登录
@@ -113,7 +106,7 @@ class Settings(BaseSettings):
           - aiomysql 基于 asyncio，不阻塞其他请求
         """
         return (
-            f"mysql+aiomysql://{self.mysql_user}:{self.mysql_password}"
+            f"mysql+aiomysql://{quote(self.mysql_user, safe='')}:{quote(self.mysql_password, safe='')}"
             f"@{self.mysql_host}:{self.mysql_port}/{self.mysql_database}"
         )
 
@@ -125,7 +118,7 @@ class Settings(BaseSettings):
         用途: Alembic 数据库迁移工具 —— 迁移脚本是同步执行的
         """
         return (
-            f"mysql+pymysql://{self.mysql_user}:{self.mysql_password}"
+            f"mysql+pymysql://{quote(self.mysql_user, safe='')}:{quote(self.mysql_password, safe='')}"
             f"@{self.mysql_host}:{self.mysql_port}/{self.mysql_database}"
         )
 

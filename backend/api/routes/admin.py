@@ -4,6 +4,7 @@
 （Depends(_check)）。口令读 .env 的 ADMIN_PASSWORD，生产模式
 未配置时拒绝默认口令登录，规则见 backend/utils/admin_auth.py。
 """
+from backend.roles import RETIRED_ID, retired
 import logging, secrets, os, tempfile
 from fastapi import APIRouter, Depends, Query, UploadFile, File, HTTPException, Header
 from pydantic import BaseModel, Field
@@ -12,14 +13,16 @@ from backend.config import settings
 from backend.db.database import async_session
 from backend.models import UserModel, ConversationModel, MessageModel
 from backend.services.document_service import process_document
-from backend.core.vector_store import get_all_chunks, get_document_list, delete_by_doc_id
+from backend.core.vector_store import get_document_summary, get_document_chunks, get_document_list, delete_by_doc_id
+from backend.utils.admin_documents import clean_filename, copy_upload
+from starlette.concurrency import run_in_threadpool
 from backend.models.character import _FALLBACK
-from backend.utils.admin_auth import is_authorized, verify_admin_login
+from backend.utils.admin_auth import is_authorized, verify_admin_login, extract_bearer_token, AdminSessions
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/admin", tags=["管理后台"])
 
-_tokens = set()
+_tokens = AdminSessions()
 ALLOWED_EXT = {".pdf", ".docx", ".doc", ".txt", ".md", ".markdown"}
 
 
@@ -57,18 +60,32 @@ def _check(authorization: str | None = Header(None)):
     return True
 
 
+@router.post("/logout")
+async def logout(authorization: str | None = Header(None), _auth=Depends(_check)):
+    _tokens.discard(extract_bearer_token(authorization))
+    return {"status": "logged_out"}
+
+
 # ── 仪表盘 ──
 @router.get("/dashboard")
 async def dashboard(_auth=Depends(_check)):
     async with async_session() as db:
         user_count = (await db.execute(select(func.count(UserModel.id)))).scalar()
-        conv_count = (await db.execute(select(func.count(ConversationModel.id)))).scalar()
-    docs = get_document_list()
+        conv_count = (await db.execute(select(func.count(ConversationModel.id)).where(ConversationModel.character_id != RETIRED_ID))).scalar()
+        by_role = (await db.execute(
+            select(ConversationModel.character_id, func.count(ConversationModel.id))
+            .where(ConversationModel.character_id != RETIRED_ID)
+            .group_by(ConversationModel.character_id)
+        )).all()
+    docs, chunk_count = await run_in_threadpool(get_document_summary)
     return {
         "document_count": len(docs),
-        "chunk_count": len(get_all_chunks()),
+        "chunk_count": chunk_count,
+        "max_upload_size_mb": settings.max_upload_size_mb,
         "user_count": user_count or 0,
         "conversation_count": conv_count or 0,
+        "roles": [{"id": cid, "name": char["name"], "count": dict(by_role).get(cid, 0)}
+                  for cid, char in _FALLBACK.items()],
     }
 
 
@@ -79,22 +96,36 @@ class DocumentResponse(BaseModel):
 
 @router.post("/documents/upload", response_model=DocumentResponse)
 async def upload_document(file: UploadFile = File(...), _auth=Depends(_check)):
-    if not file.filename:
+    filename = clean_filename(file.filename)
+    if not filename:
         raise HTTPException(status_code=400, detail="文件名不能为空")
-    ext = os.path.splitext(file.filename)[1].lower()
+    ext = os.path.splitext(filename)[1].lower()
     if ext not in ALLOWED_EXT:
         raise HTTPException(status_code=400, detail=f"不支持: {ext}")
-    with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
-        content = await file.read(); tmp.write(content); tmp_path = tmp.name
-    try:
-        return DocumentResponse(**process_document(tmp_path, file.filename))
-    finally:
-        if os.path.exists(tmp_path): os.unlink(tmp_path)
+    limit = settings.max_upload_size_mb
+    if file.size is not None and file.size > limit * 1024 * 1024:
+        raise HTTPException(413, f"文件超过 {limit} MB")
+    with tempfile.TemporaryDirectory() as directory:
+        path = os.path.join(directory, "source" + ext)
+        try:
+            with open(path, "wb") as target:
+                size = await copy_upload(file, target, limit * 1024 * 1024)
+        except OverflowError:
+            raise HTTPException(413, f"文件超过 {limit} MB")
+        if not size:
+            raise HTTPException(400, "不能上传空文件")
+        try:
+            result = await run_in_threadpool(process_document, path, filename)
+        except ValueError:
+            raise HTTPException(422, "无法读取文档，请检查内容和格式")
+        return DocumentResponse(**result)
 
 
 @router.get("/documents")
-async def list_docs(_auth=Depends(_check), page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100)):
-    docs = get_document_list()
+async def list_docs(_auth=Depends(_check), q: str = Query("", max_length=100), page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100)):
+    docs = await run_in_threadpool(get_document_list)
+    if q.strip():
+        docs = [d for d in docs if q.strip().casefold() in d["file_name"].casefold()]
     total = len(docs)
     start = (page - 1) * page_size
     return {"items": docs[start:start+page_size], "total": total, "page": page, "page_size": page_size}
@@ -102,25 +133,26 @@ async def list_docs(_auth=Depends(_check), page: int = Query(1, ge=1), page_size
 
 @router.delete("/documents/{doc_id}")
 async def delete_doc(doc_id: str, _auth=Depends(_check)):
-    delete_by_doc_id(doc_id)
+    await run_in_threadpool(delete_by_doc_id, doc_id)
     return {"status": "deleted"}
 
 
 @router.get("/documents/{doc_id}/chunks")
 async def get_chunks(doc_id: str, _auth=Depends(_check)):
-    chunks = get_all_chunks()
-    doc_chunks = [{"content": c["content"], "meta": c["metadata"]}
-                  for c in chunks if c["metadata"].get("document_id") == doc_id]
+    doc_chunks = await run_in_threadpool(get_document_chunks, doc_id)
     return {"document_id": doc_id, "chunks": doc_chunks, "total": len(doc_chunks)}
 
 
 # ── 对话记录 ──
 @router.get("/conversations")
-async def list_conversations(_auth=Depends(_check), page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100)):
+async def list_conversations(_auth=Depends(_check), q: str = Query("", max_length=100), page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100)):
     async with async_session() as db:
-        total = (await db.execute(select(func.count(ConversationModel.id)))).scalar() or 0
+        filters = [ConversationModel.character_id != RETIRED_ID]
+        if q.strip():
+            filters.append(ConversationModel.title.icontains(q.strip(), autoescape=True))
+        total = (await db.execute(select(func.count(ConversationModel.id)).where(*filters))).scalar() or 0
         result = await db.execute(
-            select(ConversationModel).order_by(ConversationModel.updated_at.desc())
+            select(ConversationModel).where(*filters).order_by(ConversationModel.updated_at.desc(), ConversationModel.id)
             .offset((page - 1) * page_size).limit(page_size)
         )
         convs = result.scalars().all()
@@ -128,7 +160,7 @@ async def list_conversations(_auth=Depends(_check), page: int = Query(1, ge=1), 
     for c in convs:
         char = _FALLBACK.get(c.character_id, _FALLBACK["sweet"])
         items.append({
-            "id": c.id, "character_name": char["name"], "character_avatar": char["avatar"],
+            "id": c.id, "updated_at": c.updated_at.isoformat() if c.updated_at else "", "character_name": char["name"], "character_avatar": char["avatar"],
             "title": c.title, "message_count": c.message_count,
             "created_at": c.created_at.isoformat() if c.created_at else "",
             "user_id": c.user_id or "",
@@ -139,9 +171,12 @@ async def list_conversations(_auth=Depends(_check), page: int = Query(1, ge=1), 
 @router.get("/conversations/{conv_id}/messages")
 async def get_conv_messages(conv_id: str, _auth=Depends(_check)):
     async with async_session() as db:
+        conv = await db.get(ConversationModel, conv_id)
+        if not conv or retired(conv.character_id):
+            raise HTTPException(404, "会话不存在")
         result = await db.execute(
             select(MessageModel).where(MessageModel.conversation_id == conv_id)
-            .order_by(MessageModel.created_at.asc())
+            .order_by(MessageModel.created_at.asc(), MessageModel.id.asc())
         )
         msgs = result.scalars().all()
     return {
@@ -153,11 +188,12 @@ async def get_conv_messages(conv_id: str, _auth=Depends(_check)):
 
 # ── 用户管理 ──
 @router.get("/users")
-async def list_users(_auth=Depends(_check), page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100)):
+async def list_users(_auth=Depends(_check), q: str = Query("", max_length=100), page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100)):
     async with async_session() as db:
-        total = (await db.execute(select(func.count(UserModel.id)))).scalar() or 0
+        filters = [UserModel.nickname.icontains(q.strip(), autoescape=True)] if q.strip() else []
+        total = (await db.execute(select(func.count(UserModel.id)).where(*filters))).scalar() or 0
         result = await db.execute(
-            select(UserModel).order_by(UserModel.created_at.desc())
+            select(UserModel).where(*filters).order_by(UserModel.created_at.desc(), UserModel.id)
             .offset((page - 1) * page_size).limit(page_size)
         )
         users = result.scalars().all()
@@ -225,5 +261,6 @@ async def update_config(key: str, data: ConfigUpdate, _auth=Depends(_check)):
             )
             await db.commit()
     except Exception:
-        pass  # DB 不可用时静默
+        logger.error("系统配置写入失败")
+        raise HTTPException(503, "写入失败，配置未保存")
     return {"key": key, "value": data.value}

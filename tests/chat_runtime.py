@@ -1,4 +1,4 @@
-"""Redis and real LangChain message types, no model or WeChat credentials."""
+"""Redis and real LangChain message types, no model credentials."""
 import asyncio
 import os
 import sys

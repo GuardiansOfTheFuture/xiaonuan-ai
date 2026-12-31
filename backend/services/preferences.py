@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass
 
 from backend.services.retrieval import terms
+from backend.services.auto_memory import lock_owner, read_policy, write_policy
 
 
 @dataclass(frozen=True)
@@ -18,6 +19,9 @@ HELP = "发送 /记住 主题=内容、/记忆 或 /忘记 主题。主题最多
 
 def parse_command(raw: str) -> Command | None:
     text = raw.strip()
+    natural = re.fullmatch(r"(?:请|麻烦你|帮我)?(?:忘掉|忘记|删除)(?:我的)?(称呼|回复偏好|语言偏好|饮食偏好|饮品偏好|兴趣爱好|研究方向|长期目标|音乐偏好|运动偏好|阅读偏好|学习习惯|作息习惯)[吧。！!]*", text)
+    if natural:
+        return Command("delete", natural[1])
     if text == "/记忆":
         return Command("list")
     if not text.startswith(("/记住", "/忘记", "/记忆")):
@@ -67,7 +71,11 @@ async def preferences(db, user_id: str, character_id: str, raw: str) -> tuple[bo
         return True, HELP
     if command and command.action in ("set", "delete"):
         # Serialize modifications to one user's slots, including the capacity check.
-        await db.execute(text("SELECT id FROM users WHERE id=:user_id FOR UPDATE"), {"user_id": user_id})
+        await lock_owner(db, user_id)
+        policy = await read_policy(db, user_id, character_id)
+        policy.revision += 1
+        policy.sources.pop(command.key, None)
+        await write_policy(db, user_id, character_id, policy)
         args["key"] = command.key
         removed = await db.execute(text(DELETE), args)
         if command.action == "delete":

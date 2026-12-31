@@ -75,3 +75,36 @@ def is_authorized(authorization: str | None, valid_tokens) -> bool:
     """请求是否携带有效管理员 token（登录后签发、存内存集合）。"""
     token = extract_bearer_token(authorization)
     return bool(token) and token in valid_tokens
+
+
+class AdminSessions:
+    """Process-local fixed lifetime sessions, oldest login evicted at capacity."""
+
+    def __init__(self, ttl=8 * 3600, capacity=256, clock=None):
+        import threading
+        import time
+        from collections import OrderedDict
+        self._clock = clock or time.monotonic
+        self._ttl = ttl
+        self._capacity = capacity
+        self._expires = OrderedDict()
+        self._lock = threading.Lock()
+
+    def add(self, token):
+        with self._lock:
+            now = self._clock()
+            while self._expires and (len(self._expires) >= self._capacity or
+                                     next(iter(self._expires.values())) <= now):
+                self._expires.popitem(last=False)
+            self._expires[token] = now + self._ttl
+
+    def discard(self, token):
+        with self._lock:
+            self._expires.pop(token, None)
+
+    def __contains__(self, token):
+        with self._lock:
+            if self._expires.get(token, 0) <= self._clock():
+                self._expires.pop(token, None)
+                return False
+            return True
